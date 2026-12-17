@@ -1,0 +1,437 @@
+rules_version = '2';
+
+// =====================================================================================================
+// AMOUR ESTILO: Firestore rules for the website, the partners portal and the admin dashboard
+// (one shared Firebase project). STAGE 1: publish after one real payment has worked on the new website.
+//
+// What the three apps do:
+//   WEBSITE   Its server (Firebase Admin, which ignores these rules) creates paid orders and bookings, keeps
+//             availability, redeems and sells E-Gift Cards, writes referral events, payments and gift sales.
+//             The browser still writes: applications, Privé requests, referral codes, the customer's own
+//             profile, and a customer's own reschedule or cancel.
+//   PORTAL    Partners create and cancel their own E-Gift Cards and leads, and edit their own details.
+//   DASHBOARD Staff (a staff/{uid} document whose ID is their Firebase Auth UID) read and manage everything.
+//
+// Changes from the previous live rules are marked NEW or CHANGED. Everything not mentioned is unchanged.
+// Anything not matched below is denied by default.
+// =====================================================================================================
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isStaff() {
+      return request.auth != null &&
+        exists(/databases/$(database)/documents/staff/$(request.auth.uid));
+    }
+
+    match /users/{uid} {
+      // CHANGED: staff can read any user (dashboard member roster)
+      allow read: if isStaff() || (request.auth != null && request.auth.uid == uid);
+      allow create: if request.auth != null && request.auth.uid == uid;
+      allow update: if (request.auth != null && request.auth.uid == uid &&
+        request.resource.data.isPriveMember == resource.data.isPriveMember &&
+        request.resource.data.membershipId == resource.data.membershipId &&
+        request.resource.data.membershipSince == resource.data.membershipSince) ||
+        isStaff();
+      allow delete: if false;
+    }
+
+    // Wishlist: a client's saved bespoke edits. Only the owner reads and writes them.
+    match /users/{uid}/wishlist/{id} {
+      allow read: if request.auth != null && request.auth.uid == uid;
+      allow create: if request.auth != null && request.auth.uid == uid &&
+        request.resource.data.keys().hasOnly(['kind', 'lookId', 'lookName', 'package', 'packageName', 'products', 'total', 'clientName', 'createdAt']) &&
+        request.resource.data.products is list && request.resource.data.products.size() <= 40;
+      allow delete: if request.auth != null && request.auth.uid == uid;
+      allow update: if false;
+    }
+
+    // Notification centre. The server writes the cards; the client can only read them, mark them read, or delete them.
+    match /users/{uid}/notifications/{id} {
+      allow read: if request.auth != null && request.auth.uid == uid;
+      allow update: if request.auth != null && request.auth.uid == uid &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read']);
+      allow delete: if request.auth != null && request.auth.uid == uid;
+      allow create: if false;
+    }
+    // Browser push tokens: the owner registers and removes their own devices.
+    match /users/{uid}/pushTokens/{id} {
+      allow read, create, delete: if request.auth != null && request.auth.uid == uid;
+      allow update: if false;
+    }
+    // Delivery log (dedupe + audit). Server only.
+    match /notificationLog/{id} { allow read, write: if false; }
+    // Newsletter list. Written only by the server; staff can read it.
+    match /subscribers/{id} { allow read: if isStaff(); allow write: if false; }
+
+    match /bookings/{booking} {
+      // STAGE 1 keeps this open only so an old booking page that may still be live keeps working.
+      // The new website creates bookings on its server, and the dashboard never creates them.
+      // STAGE 2 (firestore.rules.stage2) closes it. Do that as soon as the old booking page is retired.
+      allow create: if true;
+
+      allow read: if isStaff() ||
+        (request.auth != null &&
+         (resource.data.uid == request.auth.uid ||
+          (request.auth.token.email_verified == true &&
+           resource.data.email == request.auth.token.email)));
+
+      // Staff can update anything (dashboard).
+      allow update: if isStaff();
+
+      // Claim: attach uid to an email-matched booking that has none yet.
+      allow update: if request.auth != null &&
+        request.auth.token.email_verified == true &&
+        resource.data.email == request.auth.token.email &&
+        !("uid" in resource.data) &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(["uid"]) &&
+        request.resource.data.uid == request.auth.uid;
+
+      // Reschedule
+      allow update: if request.auth != null &&
+        resource.data.uid == request.auth.uid &&
+        resource.data.status != "cancelled" &&
+        resource.data.status != "completed" &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(
+          // CHANGED: dateKey and dateKeys, because a reschedule now moves the date key too
+          ["status", "preferredDate", "preferredTime", "dateKey", "dateKeys", "previousSchedule", "rescheduleNote", "activity"]
+        ) &&
+        request.resource.data.status == "rescheduled";
+
+      // Cancel
+      allow update: if request.auth != null &&
+        resource.data.uid == request.auth.uid &&
+        resource.data.status != "cancelled" &&
+        resource.data.status != "completed" &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(
+          ["status", "cancellation", "activity"]
+        ) &&
+        request.resource.data.status == "cancelled";
+
+      allow delete: if isStaff();
+    }
+
+    match /staff/{uid} {
+      allow read: if request.auth != null && request.auth.uid == uid;
+      allow write: if false; // manage staff in the Firebase console
+    }
+
+    // PARKED FOR SERVER PHASE: this document is readable by anyone who knows the membership ID and now holds the
+    // member's email and name (the booking page needs them to verify a member without a server). Move the check
+    // behind a Cloud Function and make this staff-only again.
+    match /priveMembers/{memberId} {
+      allow get: if true;
+      allow list: if isStaff();
+      allow create, update: if isStaff();
+      allow delete: if isStaff();
+    }
+
+    match /availability/{date} {
+      allow read: if true;
+      // CHANGED: staff can set any count (cancel and reschedule from the dashboard release a date, a decrement)
+      allow create: if isStaff() || request.resource.data.count == 1;
+      allow update: if isStaff() || request.resource.data.count == resource.data.count + 1;
+      allow delete: if false;
+    }
+
+    // NEW: email -> member, so the booking page (through the server, which bypasses these rules) can verify an approved member by email alone. Written by the
+    // dashboard when a Privé application is approved or a member is (de)activated.
+    // PARKED FOR SERVER PHASE: readable by anyone who knows the email, like priveMembers by ID.
+    match /priveMemberEmails/{email} {
+      allow get: if true;
+      allow list: if isStaff();
+      allow create, update: if isStaff();
+      allow delete: if false;
+    }
+
+    // NEW: one order per checkout on the booking page. Holds all the money. Staff record payments on it.
+    // The customer who made it can read it. Creation is public, like bookings.
+    match /orders/{orderId} {
+      // Same as bookings: open in STAGE 1 only for an old booking page; closed in STAGE 2.
+      allow create: if true;
+      allow read: if isStaff() ||
+        (request.auth != null &&
+         (resource.data.get('uid', '') == request.auth.uid ||
+          (request.auth.token.email_verified == true &&
+           resource.data.email == request.auth.token.email)));
+      allow update: if isStaff();
+      allow delete: if false;
+    }
+
+    match /priveApplications/{applicationId} {
+      allow create: if request.resource.data.size() <= 60;   // NEW: stops oversized spam documents
+      allow read, update: if isStaff();
+      allow delete: if false;
+    }
+
+    match /applications/{applicationId} {
+      allow create: if request.resource.data.size() <= 60;   // NEW: stops oversized spam documents
+      allow read, update: if isStaff();
+      allow delete: if false;
+    }
+
+    // ===== Amour Estilo referrals =====
+
+    // Public code record: first name + hashed phone/email only. Anyone can verify a
+    // code they hold, but nobody can list all codes.
+    match /referrals/{code} {
+      allow get: if true;
+      allow list: if isStaff();
+      allow create: if request.resource.data.status == 'active';
+      allow update, delete: if isStaff();
+    }
+
+    // Referrer's private details (name, email, phone, UPI). Staff read only.
+    match /referralPrivate/{code} {
+      allow create: if request.resource.data.size() <= 40;
+      allow read, update, delete: if isStaff();
+    }
+
+    // One profile per mobile number, so a referrer gets the same link back.
+    match /referralOwners/{hash} {
+      allow get: if true;
+      allow create: if true;
+      allow list: if isStaff();
+      allow update, delete: if false;
+    }
+
+    // One record per referred booking. Referrers read it for their Journal.
+    // KNOWN LIMIT: the Journal queries by code, which rules cannot tie to the visitor, so reads stay open.
+    // The documents hold only an initial, the booking value and the reward. Move behind a server later.
+    match /referralEvents/{id} {
+      allow read: if true;
+      allow create: if false;   // CHANGED: the booking server writes these now (they could be forged from a browser)
+      allow update, delete: if isStaff();
+    }
+
+    // ===== Partner programme =====
+
+    // True when the signed-in user is the partner with this ID (partners/{id}.uid is set when they first sign in).
+    function isPartnerOf(partnerId) {
+      return request.auth != null &&
+        exists(/databases/$(database)/documents/partners/$(partnerId)) &&
+        get(/databases/$(database)/documents/partners/$(partnerId)).data.get('uid', '') == request.auth.uid;
+    }
+
+    // Partners registered from the dashboard. Holds bank/UPI details.
+    // Staff manage everything. A partner can read their own record, claim it once on first sign-in
+    // (verified email must match), and edit only their contact/brand and payment fields afterwards.
+    match /partners/{partnerId} {
+      allow read: if isStaff() ||
+        (request.auth != null && resource.data.get('uid', '') == request.auth.uid);
+      allow create: if isStaff();
+      allow update: if isStaff() ||
+        // first sign-in: attach uid
+        (request.auth != null &&
+         request.auth.token.email_verified == true &&
+         resource.data.email == request.auth.token.email.lower() &&
+         !('uid' in resource.data) &&
+         request.resource.data.diff(resource.data).affectedKeys().hasOnly(['uid', 'claimedAt']) &&
+         request.resource.data.uid == request.auth.uid) ||
+        // later: edit own details and payment details
+        (request.auth != null &&
+         resource.data.get('uid', '') == request.auth.uid &&
+         request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+           'brandName', 'instagram', 'website', 'city', 'state', 'updatedAt',
+           'payoutMethod', 'accountHolder', 'accountNumber', 'ifsc', 'bankName', 'branch', 'upiId', 'payoutUpdatedAt'
+         ]));
+      allow delete: if false;
+    }
+
+    // email -> partner ID, so a partner can find their record on first sign-in without being able to list partners.
+    match /partnerEmails/{email} {
+      allow get: if isStaff() ||
+        (request.auth != null &&
+         request.auth.token.email_verified == true &&
+         request.auth.token.email.lower() == email);
+      allow list: if isStaff();
+      allow create, update: if isStaff();
+      allow delete: if false;
+    }
+
+    // Collaborations the Maison sets up with a partner. Staff write; the partner reads their own.
+    match /partnerCollabs/{id} {
+      allow read: if isStaff() ||
+        (request.auth != null && resource.data.partnerUid == request.auth.uid);
+      allow create, update, delete: if isStaff();
+    }
+
+    // Messages between a partner and the Maison. The partner can add their own; staff read and reply.
+    match /partnerMessages/{id} {
+      allow read: if isStaff() ||
+        (request.auth != null && resource.data.partnerUid == request.auth.uid);
+      allow create: if isStaff() ||
+        (request.auth != null &&
+          request.resource.data.partnerUid == request.auth.uid &&
+          isPartnerOf(request.resource.data.partnerId) &&
+          request.resource.data.from == 'partner' &&
+          request.resource.data.keys().hasOnly(['partnerId', 'partnerUid', 'from', 'text', 'createdAt']) &&
+          request.resource.data.text is string && request.resource.data.text.size() >= 1 && request.resource.data.text.size() <= 1000 &&
+          request.resource.data.createdAt == request.time);
+      allow update, delete: if isStaff();
+    }
+
+    // Leads a partner types into the partner portal. Partners add and read their own; staff update status.
+    match /partnerLeads/{leadId} {
+      allow read: if isStaff() ||
+        (request.auth != null && resource.data.partnerUid == request.auth.uid);
+      allow create: if request.auth != null &&
+        request.resource.data.partnerUid == request.auth.uid &&
+        isPartnerOf(request.resource.data.partnerId) &&
+        request.resource.data.status == 'submitted' &&
+        request.resource.data.keys().hasOnly(['partnerId', 'partnerUid', 'name', 'phone', 'interest', 'note', 'status', 'createdAt']) &&
+        request.resource.data.name is string && request.resource.data.name.size() >= 2 && request.resource.data.name.size() <= 80 &&
+        request.resource.data.phone is string && request.resource.data.phone.matches('^[6-9][0-9]{9}$') &&
+        request.resource.data.interest.size() <= 120 &&
+        request.resource.data.note.size() <= 500 &&
+        request.resource.data.createdAt == request.time;
+      allow update: if isStaff();
+      allow delete: if false;
+    }
+
+    // Sanitised copy of each partner booking (first name, look, date, amount, commission). Written by the dashboard.
+    // Partners read their own, so they never see a client's email, address or skin profile.
+    match /partnerLedger/{bookingId} {
+      allow read: if isStaff() ||
+        (request.auth != null &&
+         (resource.data.get('partnerUid', '') == request.auth.uid || isPartnerOf(resource.data.partnerId)));
+      allow create, update, delete: if isStaff();
+    }
+
+    // Public stub per partner so the booking page can verify an AEPARTNER referral code.
+    // Holds a display name and an active flag only. Written by the dashboard.
+    match /partnerCodes/{code} {
+      allow get: if true;
+      allow list: if isStaff();
+      allow create, update: if isStaff();
+      allow delete: if false;
+    }
+
+    // Vouchers a partner creates for a client. The code is the document ID.
+    // Valid 30 days from createdAt (expiry is createdAt + 30 days, worked out wherever it is checked).
+    // Anyone holding a code can look it up (the booking form validates it); only staff and the owning
+    // partner can list. The doc holds names and the amount only, never a phone or email. Cards sold on the
+    // website (source 'purchase', created by the server) also carry balance and expiresAt.
+    match /partnerVouchers/{code} {
+      allow get: if true;
+      allow list: if isStaff() ||
+        (request.auth != null && resource.data.partnerUid == request.auth.uid);
+      allow create: if request.auth != null &&
+        code.matches('^AEG-[A-Z0-9]{6}$') &&
+        request.resource.data.code == code &&
+        request.resource.data.partnerUid == request.auth.uid &&
+        isPartnerOf(request.resource.data.partnerId) &&
+        request.resource.data.status == 'active' &&
+        request.resource.data.source == 'partner-portal' &&
+        request.resource.data.discountAmount in [500, 1000, 1500, 2000] &&
+        request.resource.data.clientName is string &&
+        request.resource.data.clientName.size() >= 2 && request.resource.data.clientName.size() <= 80 &&
+        request.resource.data.createdAt == request.time &&
+        request.resource.data.keys().hasOnly(['code', 'partnerId', 'partnerUid', 'clientName', 'discountAmount', 'status', 'source', 'createdAt']);
+      allow update: if isStaff() ||
+        // a partner can cancel their own unused E-Gift Card
+        (request.auth != null &&
+         resource.data.partnerUid == request.auth.uid &&
+         resource.data.status == 'active' &&
+         request.resource.data.status == 'cancelled' &&
+         request.resource.data.cancelledBy == 'partner' &&
+         request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'cancelledAt', 'cancelledBy']));
+      // CHANGED: the old branch that let the booking page mark a card redeemed is gone. The website server
+      // redeems cards now (Admin SDK, ignores rules), so a browser can never burn someone's card.
+      allow delete: if false;
+    }
+
+    // One record per payout to a partner. Written once, never edited. Partners can read their own.
+    match /partnerPayouts/{payoutId} {
+      allow read: if isStaff() || isPartnerOf(resource.data.partnerId);
+      allow create: if isStaff();
+      allow update, delete: if false;
+    }
+
+    // NEW: one record per checkout (a booking, a gift card or a balance), with the customer's details and the
+    // price the server worked out. Server only. Nobody reads or writes it from a browser, not even staff.
+    match /checkouts/{id} {
+      allow read, write: if false;
+    }
+
+    // Online payments recorded by the website server (Firebase Admin bypasses these rules to write).
+    match /payments/{id} {
+      allow read: if isStaff();
+      allow write: if false;
+    }
+
+    // E-Gift Cards sold on the website. Staff can only change the "sent" fields.
+    match /giftCardSales/{id} {
+      allow read: if isStaff();
+      allow update: if isStaff() &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['deliveryStatus', 'deliveredAt', 'deliveredBy', 'updatedAt']);
+      allow create, delete: if false;
+    }
+
+    // Used by the website to ignore repeated Razorpay notifications. Nobody reads or writes it from a browser.
+    match /webhookEvents/{id} {
+      allow read, write: if false;
+    }
+
+    // NEW: unfinished-booking leads, saved by the website server. Staff read and mark them in the dashboard.
+    match /leads/{id} {
+      allow read: if isStaff();
+      allow update: if isStaff() &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'note', 'contactedAt', 'updatedAt']);
+      allow create, delete: if false;
+    }
+
+    // NEW: tax invoices (AE0003, AE0004, ...) written by the website server. Staff can read them in the dashboard.
+    match /invoices/{id} {
+      allow read: if isStaff();
+      allow write: if false;
+    }
+
+    // NEW: the invoice counter and the "this payment already has an invoice" markers. Server only.
+    match /invoiceByPayment/{id} { allow read, write: if false; }
+    match /counters/{id} { allow read, write: if false; }
+
+    // Coupons and messages written from the dashboard. Read and written only by a server (Admin SDK), never from a browser.
+    match /coupons/{id} { allow read, write: if false; }
+    match /couponClients/{id} { allow read, write: if false; }
+    match /feedback/{id} { allow read, write: if false; }
+    // Prices set from the dashboard (Pricing). Server only; the website reads them through /api/pricing.
+    match /config/{id} { allow read, write: if false; }
+    match /pricingHistory/{id} { allow read, write: if false; }
+    // Sales and offers set up in the dashboard (Campaigns). Server only; the website reads the live one through /api/campaign.
+    match /campaigns/{id} { allow read, write: if false; }
+    match /mediaHistory/{id} { allow read, write: if false; }
+    match /museModels/{id} { allow read, write: if false; }
+    match /museBank/{id} { allow read, write: if false; }
+    match /museShoots/{id} { allow read, write: if false; }
+    match /museLedger/{id} { allow read, write: if false; }
+    match /museAgreements/{id} { allow read, write: if false; }
+    match /museLog/{id} { allow read, write: if false; }
+    match /circleInvites/{id} { allow read, write: if false; }
+    match /circleAccounts/{id} { allow read, write: if false; }
+    match /circleCrew/{id} { allow read, write: if false; }
+    match /feedbackRequests/{id} { allow read, write: if false; }
+    match /adminEmails/{id} { allow read, write: if false; }
+
+    // Owner-only finance module, used from the admin dashboard in the browser. Only accounts listed in /owners can read or
+    // write it. To add an owner: Firestore > collection "owners" > a document whose ID is the person's Firebase Auth user id (empty
+    // document). The owner also needs a staff/{uid} document so the dashboard can read bookings, orders and payments.
+    function isOwner() {
+      return request.auth != null &&
+        exists(/databases/$(database)/documents/owners/$(request.auth.uid));
+    }
+    match /owners/{uid} {
+      allow read: if request.auth != null && request.auth.uid == uid;
+      allow write: if false;
+    }
+    match /finExpenses/{id} { allow read, write: if isOwner(); }
+    match /finProducts/{id} { allow read, write: if isOwner(); }
+    match /finBills/{id} { allow read, write: if isOwner(); }
+    match /finStock/{id} { allow read, write: if isOwner(); }
+    match /finSettings/{id} { allow read, write: if isOwner(); }
+    match /finAudit/{id} {
+      allow read, create: if isOwner();
+      allow update, delete: if false;
+    }
+    match /emailAuto/{id} { allow read, write: if false; }
+  }
+}

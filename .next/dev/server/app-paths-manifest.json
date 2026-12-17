@@ -1,0 +1,9 @@
+{
+  "/api/admin/circle/route": "app/api/admin/circle/route.js",
+  "/api/admin/email/route": "app/api/admin/email/route.js",
+  "/api/admin/feedback/route": "app/api/admin/feedback/route.js",
+  "/api/admin/meta/route": "app/api/admin/meta/route.js",
+  "/api/admin/muse/route": "app/api/admin/muse/route.js",
+  "/api/admin/pricing/route": "app/api/admin/pricing/route.js",
+  "/page": "app/page.js"
+}

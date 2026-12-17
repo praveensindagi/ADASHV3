@@ -1,0 +1,11 @@
+html, body { margin: 0; background: #000; }
+      .boot { min-height: 100vh; display: flex; flex-direction: column; gap: 28px; align-items: center; justify-content: center; color: #F5F5F7; }
+      .boot-horse { width: min(118px, 30vw); aspect-ratio: 1.515; background: currentColor; -webkit-mask: url(/horse-mask.png) center / contain no-repeat; mask: url(/horse-mask.png) center / contain no-repeat; animation: bootfade 1.4s ease-in-out infinite alternate; }
+      .boot svg { width: min(280px, 70vw); height: auto; display: block; animation: bootfade 1.4s ease-in-out infinite alternate; }
+      @keyframes bootfade { from { opacity: .35 } to { opacity: 1 } }
+      @media (prefers-color-scheme: light) { html, body { background: #F5F5F7; } .boot { color: #1D1D1F; } }
+      html[data-mode="light"], html[data-mode="light"] body { background: #F5F5F7; }
+      html[data-mode="light"] .boot { color: #1D1D1F; }
+      html[data-mode="dark"], html[data-mode="dark"] body { background: #000; }
+      html[data-mode="dark"] .boot { color: #F5F5F7; }
+      @media (prefers-reduced-motion: reduce) { .boot svg, .boot-horse { animation: none; } }

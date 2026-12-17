@@ -1,0 +1,75 @@
+/* [project]/src/app/boot.css [app-client] (css) */
+html, body {
+  background: #000;
+  margin: 0;
+}
+
+.boot {
+  color: #f5f5f7;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  gap: 28px;
+  min-height: 100vh;
+  display: flex;
+}
+
+.boot-horse {
+  aspect-ratio: 1.515;
+  background: currentColor;
+  width: min(118px, 30vw);
+  animation: 1.4s ease-in-out infinite alternate bootfade;
+  -webkit-mask: url("/horse-mask.png") center / contain no-repeat;
+  mask: url("/horse-mask.png") center / contain no-repeat;
+}
+
+.boot svg {
+  width: min(280px, 70vw);
+  height: auto;
+  animation: 1.4s ease-in-out infinite alternate bootfade;
+  display: block;
+}
+
+@keyframes bootfade {
+  from {
+    opacity: .35;
+  }
+
+  to {
+    opacity: 1;
+  }
+}
+
+@media (prefers-color-scheme: light) {
+  html, body {
+    background: #f5f5f7;
+  }
+
+  .boot {
+    color: #1d1d1f;
+  }
+}
+
+html[data-mode="light"], html[data-mode="light"] body {
+  background: #f5f5f7;
+}
+
+html[data-mode="light"] .boot {
+  color: #1d1d1f;
+}
+
+html[data-mode="dark"], html[data-mode="dark"] body {
+  background: #000;
+}
+
+html[data-mode="dark"] .boot {
+  color: #f5f5f7;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .boot svg, .boot-horse {
+    animation: none;
+  }
+}
+
+/*# sourceMappingURL=src_app_boot_0km2kqosg2j-7.css.map*/

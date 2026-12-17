@@ -1,0 +1,27 @@
+Add these blocks to your LIVE Firestore rules (Firebase Console > Firestore > Rules), inside
+"match /databases/{database}/documents { ... }", next to your other collections.
+They use the isStaff() helper you already have.
+
+    // Online payments recorded by the website server (Firebase Admin bypasses these rules to write).
+    match /payments/{id} {
+      allow read: if isStaff();
+      allow write: if false;
+    }
+
+    // E-Gift Cards sold on the website. Staff can only change the "sent" fields.
+    match /giftCardSales/{id} {
+      allow read: if isStaff();
+      allow update: if isStaff() &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['deliveryStatus', 'deliveredAt', 'deliveredBy', 'updatedAt']);
+      allow create, delete: if false;
+    }
+
+    // Used by the website to ignore repeated Razorpay notifications. Nobody reads or writes it from a browser.
+    match /webhookEvents/{id} {
+      allow read, write: if false;
+    }
+
+Careers applications ("applications") and customers ("users") already allow staff to read, and staff can
+update applications, so Careers and Customers need no rule change.
+
+If you do not add these, the dashboard still opens; the Payments and E-Gift Boutique pages simply stay empty.

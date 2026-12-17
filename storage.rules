@@ -1,0 +1,18 @@
+rules_version = '2';
+
+// Firebase Storage rules. Bill files live under finance/bills/ and only accounts on the owners list (a document in the Firestore
+// "owners" collection whose ID is the user's Firebase Auth id) can read or write them, from the admin dashboard. Nothing is public.
+// If you already use Storage for something else, add only the "finance" block to your existing rules.
+service firebase.storage {
+  match /b/{bucket}/o {
+    match /finance/bills/{ym}/{file} {
+      allow read: if request.auth != null &&
+        firestore.exists(/databases/(default)/documents/owners/$(request.auth.uid));
+      allow create: if request.auth != null &&
+        firestore.exists(/databases/(default)/documents/owners/$(request.auth.uid)) &&
+        request.resource.size < 3 * 1024 * 1024 + 1 &&
+        request.resource.contentType.matches('image/(jpeg|png|webp)|application/pdf');
+      allow update, delete: if false;
+    }
+  }
+}
