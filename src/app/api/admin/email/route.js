@@ -1,6 +1,7 @@
 import { adminDb, FieldValue } from "@/lib/firebaseAdmin";
 import { requireStaff } from "@/lib/staffAuth";
-import { sendEmail, esc } from "@/lib/emailer";
+import { sendEmail } from "@/lib/emailer";
+import { adminMessageEmail } from "@/lib/dashEmails";
 import { errorResponse, json, readJson } from "@/lib/checkout/http";
 import { CheckoutError } from "@/lib/checkout/shared";
 import { promises as dns } from "node:dns";
@@ -11,14 +12,6 @@ export const dynamic = "force-dynamic";
 
 const EMAIL_RE = /^[^\s@<>"]+@[^\s@<>"]+\.[^\s@<>"]+$/;
 const DAY = 86_400_000;
-
-// The message is plain text from a person. It is escaped, never treated as HTML.
-const wrap = (body) => `<!doctype html><html><body style="margin:0;background:#ffffff;font-family:Inter,Arial,sans-serif;color:#0a0a0a">
-<div style="max-width:560px;margin:0 auto;padding:40px 24px">
-<div style="font-family:'Bodoni Moda',Georgia,serif;letter-spacing:.32em;font-size:15px;margin-bottom:32px">AMOUR ESTILO</div>
-<div style="font-size:15px;line-height:1.7;white-space:pre-wrap">${esc(body)}</div>
-<div style="margin-top:40px;padding-top:16px;border-top:1px solid #e4e4e4;font-size:12px;color:#6b6b6b">Amour Estilo · Beauty house, Bengaluru</div>
-</div></body></html>`;
 
 // POST /api/admin/email { to, subject, message }  (Bearer: staff ID token)
 export async function POST(request) {
@@ -33,7 +26,8 @@ export async function POST(request) {
     // Quiet brake against a stolen session: 40 messages per staff member per day.
     const recent = await db.collection("adminEmails").where("by", "==", staff.email || staff.uid).where("at", ">", Date.now() - DAY).count().get();
     if (recent.data().count >= 40) throw new CheckoutError(429, "Daily limit reached. Try again tomorrow.", "limit");
-    const r = await sendEmail({ to, subject, html: wrap(message), text: message, replyTo: process.env.EMAIL_REPLY_TO || undefined });
+    const mail = adminMessageEmail({ subject, message });
+    const r = await sendEmail({ to, subject, html: mail.html, text: mail.text, replyTo: process.env.EMAIL_REPLY_TO || undefined });
     const status = r.status === "sent" ? "sent" : r.status === "not_configured" ? "not_configured" : "failed";
     await db.collection("adminEmails").add({ to, subject, message, status, by: staff.email || staff.uid, at: Date.now(), createdAt: FieldValue.serverTimestamp() });
     if (status === "not_configured") throw new CheckoutError(503, "Email sending is not set up on the server (RESEND_API_KEY and EMAIL_FROM).", "not-configured");
