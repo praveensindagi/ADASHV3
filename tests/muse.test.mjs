@@ -2,8 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { DEFAULT_MUSE, normalizeMuse, netPaise, poolPaise, distribute, validateShares, splitPool, bookingState, buildMonth, checkMonth, moodApproved, shootState, shootsLeft, profileChecklist, canPay, nextMonth, payDate, maskAccount } from "../src/lib/musePure.js";
 
-const cfg0 = { ...DEFAULT_MUSE, gstPct: 0 };
-const M = (id, code, shareBp, extra = {}) => ({ id, name: id, code, shareBp, status: "active", fromMonth: "2026-03", ...extra });
+const cfg0 = { ...DEFAULT_MUSE, gstPct: 0, poolBp: 1000 };   // the pool maths is still supported; the default is now no pool
+const M = (id, code, shareBp, extra = {}) => ({ id, name: id, code, shareBp, ambassador: true, status: "active", fromMonth: "2026-03", ...extra });
 const models = [M("anya", "ANYA40", 2500), M("mira", "MIRA", 2000), M("rhea", "RHEA", 2000), M("tara", "TARA", 1500), M("isha", "ISHA", 1000), M("zoya", "ZOYA", 1000)];
 const done = (id, date, rupees, code = "") => ({ id, status: "Completed", date, totalDue: rupees, amountPaid: rupees, balanceDue: 0, paid: true, partnerCode: code });
 
@@ -91,7 +91,7 @@ test("a tampered snapshot is refused", () => {
   assert.equal(checkMonth(bad2, cfg0).ok, false);
 });
 test("GST is taken out before the pool", () => {
-  const r = buildMonth({ month: "2026-12", bookings: [done("n", "2026-12-03", 1180)], models, cfg: { ...DEFAULT_MUSE, gstPct: 18 } });
+  const r = buildMonth({ month: "2026-12", bookings: [done("n", "2026-12-03", 1180)], models, cfg: { ...DEFAULT_MUSE, gstPct: 18, poolBp: 1000 } });
   assert.equal(r.netPaise, 100000);
   assert.equal(r.poolPaise, 10000);
 });
@@ -126,4 +126,13 @@ test("dates and masks", () => {
   assert.equal(nextMonth("2026-12"), "2027-01");
   assert.equal(payDate("2026-12", 10), "2027-01-10");
   assert.equal(maskAccount("123456784821"), "••••••••4821");
+});
+
+test("only brand ambassadors share in the pool; models keep their code and referral earnings", () => {
+  const mix = [M("amb", "AMB", 10000), M("mod", "MOD", 0, { ambassador: false })];
+  const r = buildMonth({ month: "2026-12", bookings: [done("p", "2026-12-03", 100000, "MOD")], models: mix, cfg: { ...DEFAULT_MUSE, gstPct: 0 } });
+  const amb = r.lines.amb, mod = r.lines.mod;
+  assert.equal(amb.pool, r.poolPaise);
+  assert.equal(mod.pool, 0);
+  assert.ok(mod.promo > 0);
 });
