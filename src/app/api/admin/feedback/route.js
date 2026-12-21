@@ -1,7 +1,8 @@
 import { randomBytes } from "node:crypto";
 import { adminDb, FieldValue } from "@/lib/firebaseAdmin";
 import { requireStaff } from "@/lib/staffAuth";
-import { sendEmail, esc } from "@/lib/emailer";
+import { sendEmail } from "@/lib/emailer";
+import { feedbackRequestEmail, feedbackReplyEmail } from "@/lib/dashEmails";
 import { errorResponse, json, readJson } from "@/lib/checkout/http";
 import { CheckoutError } from "@/lib/checkout/shared";
 import { summarize, cleanNote } from "@/lib/feedbackPure";
@@ -16,11 +17,6 @@ const rowOf = (d) => {
   return { id: d.id, ref: x.ref || refOf(d.id), name: x.name || "", email: x.email || "", phone: x.phone || "", look: x.look || "", sessionDate: x.sessionDate || "", rating: x.rating || 0, tags: x.tags || [], note: x.note || "",
     clientAllowed: x.clientAllowed === true, showOnWebsite: x.showOnWebsite === true, featured: x.featured === true, askGoogle: x.askGoogle === true, reply: x.reply || "", repliedAt: x.repliedAt || 0, at: x.at || 0 };
 };
-const wrap = (body, extra) => `<!doctype html><html><body style="margin:0;background:#ffffff;font-family:Inter,Arial,sans-serif;color:#0a0a0a">
-<div style="max-width:560px;margin:0 auto;padding:40px 24px"><div style="font-family:'Bodoni Moda',Georgia,serif;letter-spacing:.32em;font-size:15px;margin-bottom:32px">AMOUR ESTILO</div>
-<div style="font-size:15px;line-height:1.7;white-space:pre-wrap">${esc(body)}</div>${extra || ""}
-<div style="margin-top:40px;padding-top:16px;border-top:1px solid #e4e4e4;font-size:12px;color:#6b6b6b">Amour Estilo · Beauty house, Bengaluru</div></div></body></html>`;
-
 // GET: feedback newest first with the summary numbers.   GET ?id=  adds the session details for one response.
 export async function GET(request) {
   try {
@@ -65,8 +61,8 @@ export async function POST(request) {
       let sent = "not_sent";
       if (b.send === true) {
         if (!d.email) throw new CheckoutError(400, "This booking has no email address.", "no-email");
-        const text = `Hello ${String(d.fullName || "").split(/\s+/)[0] || "there"},\n\nThank you for letting us be part of your day. How was your session? It takes one tap:\n\n${link}`;
-        sent = (await sendEmail({ to: d.email, subject: "How was your session?", html: wrap(text), text })).status;
+        const mail = feedbackRequestEmail({ name: d.fullName, link });
+        sent = (await sendEmail({ to: d.email, subject: mail.subject, html: mail.html, text: mail.text })).status;
         if (sent !== "sent") throw new CheckoutError(sent === "not_configured" ? 503 : 502, sent === "not_configured" ? "Email sending is not set up on the server (RESEND_API_KEY and EMAIL_FROM)." : "The email could not be sent. Try again.", "send-failed");
       }
       return json({ ok: true, link, sent });
@@ -82,8 +78,8 @@ export async function POST(request) {
       if (!reply) throw new CheckoutError(400, "Write a reply first.", "empty");
       let status = "saved";
       if (x.email) {
-        const google = b.askGoogle === true && process.env.GOOGLE_REVIEW_URL ? `<p style="margin-top:24px;font-size:14px">If you have a moment, a Google review means a great deal to a small house: <a href="${esc(process.env.GOOGLE_REVIEW_URL)}" style="color:#0a0a0a">leave a review</a>.</p>` : "";
-        const r = await sendEmail({ to: x.email, subject: "Thank you for your feedback", html: wrap(reply, google), text: reply, replyTo: process.env.EMAIL_REPLY_TO || undefined });
+        const mail = feedbackReplyEmail({ name: x.name, reply, googleUrl: b.askGoogle === true ? process.env.GOOGLE_REVIEW_URL || "" : "" });
+        const r = await sendEmail({ to: x.email, subject: mail.subject, html: mail.html, text: mail.text, replyTo: process.env.EMAIL_REPLY_TO || undefined });
         status = r.status === "sent" ? "sent" : r.status;
       }
       await ref.update({ reply, repliedAt: Date.now(), repliedBy: by, replyEmail: status });
