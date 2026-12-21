@@ -1,8 +1,17 @@
 // Circle invitations: pure rules, no database. Tested in tests/circle.test.mjs.
 import { createHash, randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
 
-export const ROLES = ["model", "photographer", "makeup_artist"];
-export const ROLE_LABEL = { model: "Model", photographer: "Photographer", makeup_artist: "Makeup artist" };
+export const ROLES = ["brand_ambassador", "model", "photographer", "makeup_artist"];
+/** Models and brand ambassadors are both kept as Muse member records. Only ambassadors share in the monthly pool. */
+export const isMuseRole = (r) => r === "model" || r === "brand_ambassador";
+// What each role earns. One place, used by the invitation email and the admin screen. The portal keeps the same words in its own invitation pages.
+export const ROLE_EARN = {
+  brand_ambassador: { short: "The monthly pool, your promo code and your referrals", lines: ["A share of the monthly pool: 10% of our net sales, shared between brand ambassadors.", "Your own promo code: you earn on bookings made with it.", "Referrals: you earn for each person you refer who books."], intro: "Brand ambassadors in Circle earn from the monthly pool, their own promo code and their referrals." },
+  model: { short: "Your own promo code and referrals", lines: ["Your own promo code: you earn on bookings made with it.", "Referrals: you earn for each person you refer who books."], intro: "Models in Circle earn from two things: their own promo code and their referrals." },
+  photographer: { short: "5% of the sales of your videos", lines: ["5% of the net sales of the videos you shoot, once each sale has cleared.", "Only your own videos count, not our other sales."], intro: "Photographers in Circle earn 5% of the sales of the videos they shoot." },
+  makeup_artist: { short: "₹5,000 for every session", lines: ["₹5,000 for every session you do.", "It counts once the session is marked as done."], intro: "Makeup artists in Circle are paid ₹5,000 for every session." },
+};
+export const ROLE_LABEL = { brand_ambassador: "Brand ambassador", model: "Model", photographer: "Photographer", makeup_artist: "Makeup artist" };
 export const OPEN_DAYS = [3, 7, 14];
 const DAY = 86_400_000;
 
