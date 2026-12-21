@@ -2,9 +2,10 @@ import { requireStaff } from "@/lib/staffAuth";
 import { errorResponse, json, readJson } from "@/lib/checkout/http";
 import { CheckoutError } from "@/lib/checkout/shared";
 import { sendEmail } from "@/lib/emailer";
+import { crewAssignedEmail, crewPaidEmail } from "@/lib/circleEmails";
 import { COL, bad, str, logChange, docs } from "@/lib/museServer";
 import { CC, inviteLink, inviteEmail } from "@/lib/circleServer";
-import { newToken, hashToken, inviteStatus, validateInvite } from "@/lib/circlePure";
+import { isMuseRole, newToken, hashToken, inviteStatus, validateInvite } from "@/lib/circlePure";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -45,13 +46,13 @@ export async function POST(request) {
         if (same.docs.some((d) => inviteStatus(d.data(), now) === "joined")) throw bad("This person has already joined.");
         for (const d of same.docs) if (["sent", "opened", "agreed", "signed"].includes(inviteStatus(d.data(), now))) await d.ref.update({ revokedAt: now, revokedBy: by });
         let subjectId = "";
-        if (role === "model") {
+        if (isMuseRole(role)) {
           const q = await COL.models().where("email", "==", email).limit(1).get();
           if (q.empty) {
             const ref = COL.models().doc();
-            await ref.set({ name, email, code: "", status: "invited", shareBp: 0, fromMonth: "", createdAt: now, updatedAt: now, updatedBy: by });
+            await ref.set({ name, email, code: "", status: "invited", shareBp: 0, fromMonth: "", ambassador: role === "brand_ambassador", createdAt: now, updatedAt: now, updatedBy: by });
             subjectId = ref.id;
-          } else subjectId = q.docs[0].id;
+          } else { subjectId = q.docs[0].id; if (role === "brand_ambassador") await q.docs[0].ref.update({ ambassador: true }); }
         } else {
           const q = await CC.crew().where("email", "==", email).limit(1).get();
           if (q.empty) {
@@ -119,13 +120,20 @@ export async function POST(request) {
           if (!cs.exists) throw bad("One of the crew was not found.");
           const d = cs.data();
           if (d.status !== "active") throw bad(`${d.name} has not joined yet or is paused.`);
-          const rupees = Number(c.feeRupees);
+          const blank = c.feeRupees === "" || c.feeRupees == null;
+          const rupees = blank ? (d.role === "makeup_artist" ? 5000 : NaN) : Number(c.feeRupees);   // a makeup artist is ₹5,000 a session unless the studio writes otherwise
           if (!Number.isFinite(rupees) || rupees < 0 || rupees > 1_000_000) throw bad(`Write a fee for ${d.name}.`);
           const old = cur.find((x) => x.id === cs.id) || {};
           crew.push({ id: cs.id, name: d.name, role: d.role, feePaise: Math.round(rupees * 100), paidAt: old.paidAt || 0, paidRef: old.paidRef || "" });
         }
         if (cur.some((x) => x.paidAt && !crew.find((y) => y.id === x.id))) throw bad("Someone already paid cannot be taken off.");
         await ref.update({ crew });
+        // Tell anyone newly added. A courtesy: a failed email never blocks the change.
+        const sd = s.data();
+        for (const c of crew.filter((x) => !cur.some((o) => o.id === x.id))) {
+          const em = (await CC.crew().doc(c.id).get()).data()?.email;
+          if (em) sendEmail({ to: em, ...crewAssignedEmail({ name: c.name, shoot: sd, feePaise: c.feePaise }) }).catch(() => {});
+        }
         await logChange(by, `Crew on shoot: ${s.data().title}`, cur.map((x) => [x.name, x.feePaise]), crew.map((x) => [x.name, x.feePaise]));
         return json({ ok: true });
       }
@@ -145,6 +153,8 @@ export async function POST(request) {
         crew[i] = { ...crew[i], paidAt: now, paidRef: reference };
         await ref.update({ crew });
         await logChange(by, `Crew paid: ${crew[i].name}`, null, { shoot: ref.id, reference, paise: crew[i].feePaise });
+        const em = (await CC.crew().doc(crew[i].id).get()).data()?.email;
+        if (em) sendEmail({ to: em, ...crewPaidEmail({ name: crew[i].name, shoot: d, feePaise: crew[i].feePaise, reference }) }).catch(() => {});
         return json({ ok: true });
       }
 
