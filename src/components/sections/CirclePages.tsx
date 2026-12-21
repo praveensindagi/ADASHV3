@@ -8,14 +8,14 @@ import { Field, Seg, Text, when } from './CampaignsPage'
 
 // Client-safe copies of the labels (circlePure.js uses node:crypto, so it stays on the server).
 type Status = 'sent' | 'opened' | 'agreed' | 'signed' | 'joined' | 'expired' | 'declined' | 'revoked'
-type Role = 'model' | 'photographer' | 'makeup_artist'
+type Role = 'brand_ambassador' | 'model' | 'photographer' | 'makeup_artist'
 type Invite = { id: string; name: string; email: string; role: Role; status: Status; createdAt: number; expiresAt: number; openedAt?: number; agreedAt?: number; signedAt?: number; joinedAt?: number; lastSentAt?: number; sendStatus?: string; message?: string }
-type Crew = { id: string; name: string; email: string; role: Exclude<Role, 'model'>; status: 'invited' | 'active' | 'paused'; joinedAt?: number; agreementAt?: string; profile?: { phone?: string; city?: string; instagram?: string }; bank?: { holder: string; last4: string } | null }
+type Crew = { id: string; name: string; email: string; role: Exclude<Role, 'model' | 'brand_ambassador'>; status: 'invited' | 'active' | 'paused'; joinedAt?: number; agreementAt?: string; profile?: { phone?: string; city?: string; instagram?: string }; bank?: { holder: string; last4: string } | null }
 type Data = { now: number; invites: Invite[]; crew: Crew[] }
 
 const LABEL: Record<Status, string> = { sent: 'Sent, not opened', opened: 'Read the page, not agreed', agreed: 'Agreed, not signed', signed: 'Signed, no sign-in yet', joined: 'Joined', expired: 'Link expired', declined: 'Declined', revoked: 'Taken back' }
 const DOT: Record<Status, string> = { sent: '#8A8A8A', opened: '#E0A33A', agreed: '#E0A33A', signed: '#E0A33A', joined: '#3FB67A', expired: '#6A6A6A', declined: '#D4574E', revoked: '#6A6A6A' }
-const ROLE: Record<Role, string> = { model: 'Model', photographer: 'Photographer', makeup_artist: 'Makeup artist' }
+const ROLE: Record<Role, string> = { brand_ambassador: 'Brand ambassador', model: 'Model', photographer: 'Photographer', makeup_artist: 'Makeup artist' }
 
 function Stat({ k, v }: { k: string; v: number }) {
   return <Box sx={{ border: `1px solid ${tokens.line}`, bgcolor: tokens.card, p: 2.25, minWidth: 0 }}><Typography sx={{ fontSize: 12, color: tokens.ash }}>{k}</Typography><Typography sx={{ fontSize: 26, fontWeight: 500, color: tokens.ivory, mt: 0.5, fontVariantNumeric: 'tabular-nums' }}>{v}</Typography></Box>
@@ -68,11 +68,11 @@ export function CircleInvitesPage() {
           <Text label="Email" value={form.email} onChange={(v) => setForm({ ...form, email: v })} max={200} hint="The link goes here. She or he cannot change it later." />
         </Box>
         <Box sx={{ display: 'flex', gap: 3, flexWrap: 'wrap', my: 2 }}>
-          <Seg label="Role" value={form.role} options={[{ key: 'model', label: 'Model' }, { key: 'photographer', label: 'Photographer' }, { key: 'makeup_artist', label: 'Makeup artist' }]} onChange={(role) => setForm({ ...form, role })} />
+          <Seg label="Role" value={form.role} options={[{ key: 'brand_ambassador', label: 'Brand ambassador' }, { key: 'model', label: 'Model' }, { key: 'photographer', label: 'Photographer' }, { key: 'makeup_artist', label: 'Makeup artist' }]} onChange={(role) => setForm({ ...form, role })} />
           <Seg label="Link stays open" value={form.days} options={[{ key: '3', label: '3 days' }, { key: '7', label: '7 days' }, { key: '14', label: '14 days' }]} onChange={(days) => setForm({ ...form, days })} />
         </Box>
         <Text label="A personal line (optional)" value={form.message} onChange={(v) => setForm({ ...form, message: v })} max={200} multiline />
-        <Typography sx={{ fontSize: 12.5, color: tokens.ash, mt: 1 }}>Nothing is created for her until she agrees and signs. The role decides the story she sees, the agreement she signs and the screens she gets.</Typography>
+        <Typography sx={{ fontSize: 12.5, color: tokens.ash, mt: 1 }}>Nothing is created for her until she agrees and signs. The role decides the email, the story, the agreement and the screens: {form.role === 'brand_ambassador' ? 'a brand ambassador earns from the monthly pool, her own promo code and referrals' : form.role === 'model' ? 'a model earns from her own promo code and referrals (no pool)' : form.role === 'photographer' ? 'a photographer earns 5% of the sales of her or his own videos' : 'a makeup artist is paid ₹5,000 for every session'}.</Typography>
         <Box sx={{ mt: 2 }}><Button variant="contained" size="small" disabled={busy} onClick={send} sx={{ minHeight: 40 }}>Send invitation</Button></Box>
         {(err || done) && <Typography role={err ? 'alert' : 'status'} sx={{ fontSize: 13.5, color: err ? '#D4574E' : tokens.stone, mt: 1.5 }}>{err || done}</Typography>}
         {link && <Field label="Her link (shown once)"><Box component="code" sx={{ display: 'block', p: 1.5, border: `1px solid ${tokens.lineStrong}`, fontSize: 12.5, wordBreak: 'break-all', userSelect: 'all' }}>{link}</Box></Field>}
